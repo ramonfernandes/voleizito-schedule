@@ -178,6 +178,81 @@ for (const mode of modes) {
       assert.equal((await call('POST', `/api/lists/${r.json.id}/unlock`, { password: 'areia123' })).status, 200);
     });
 
+    test('senha de admin: participante só lê e adiciona', async () => {
+      assert.equal((await call('POST', '/api/lists', { ...sample, adminPassword: 'areia123' })).status, 400); // igual à da lista
+      assert.equal((await call('POST', '/api/lists', { ...sample, adminPassword: '12' })).status, 400);
+
+      const created = await call('POST', '/api/lists', { ...sample, adminPassword: 'chefe999' });
+      assert.equal(created.status, 201, created.text);
+      const { id, token: creatorToken } = created.json;
+      assert.ok(creatorToken.startsWith('a.'), 'quem cria entra como admin');
+
+      // participante
+      const mem = (await call('POST', `/api/lists/${id}/unlock`, { password: 'areia123' })).json;
+      assert.equal(mem.role, 'member');
+      let r = await call('GET', `/api/lists/${id}`, null, mem.token);
+      assert.deepEqual(r.json.access, { role: 'member', canEdit: false, hasAdmin: true });
+
+      r = await call('POST', `/api/lists/${id}/players`, { players: [{ name: 'Ana', paid: true }, { name: 'Bia' }], position: -5 }, mem.token);
+      assert.equal(r.status, 201);
+      assert.deepEqual(r.json.players.map((p) => [p.name, p.paid]), [['Ana', false], ['Bia', false]], 'participante não marca pago');
+      const ana = r.json.players[0];
+
+      assert.equal((await call('PATCH', `/api/lists/${id}/players/${ana.id}`, { paid: true }, mem.token)).status, 403);
+      assert.equal((await call('PATCH', `/api/lists/${id}/players/${ana.id}`, { name: 'X' }, mem.token)).status, 403);
+      assert.equal((await call('DELETE', `/api/lists/${id}/players/${ana.id}`, null, mem.token)).status, 403);
+      assert.equal((await call('PATCH', `/api/lists/${id}`, { ...sample, location: 'Outro' }, mem.token)).status, 403);
+      assert.equal((await call('POST', `/api/lists/${id}/duplicate`, {}, mem.token)).status, 403);
+      // não dá para forjar token de admin
+      assert.equal((await call('GET', `/api/lists/${id}`, null, 'a.' + mem.token)).status, 401);
+
+      // admin (entrando pela tela de senha)
+      const adm = (await call('POST', `/api/lists/${id}/unlock`, { password: 'chefe999' })).json;
+      assert.equal(adm.role, 'admin');
+      assert.equal(adm.token, creatorToken);
+      r = await call('PATCH', `/api/lists/${id}/players/${ana.id}`, { paid: true }, adm.token);
+      assert.equal(r.status, 200);
+      assert.equal(r.json.players[0].paid, true);
+      assert.deepEqual(r.json.access, { role: 'admin', canEdit: true, hasAdmin: true });
+      assert.equal((await call('DELETE', `/api/lists/${id}/players/${r.json.players[1].id}`, null, adm.token)).status, 200);
+
+      // duplicar mantém as duas senhas
+      const dup = (await call('POST', `/api/lists/${id}/duplicate`, {}, adm.token)).json;
+      assert.ok(dup.token.startsWith('a.'));
+      assert.equal((await call('POST', `/api/lists/${dup.id}/unlock`, { password: 'areia123' })).json.role, 'member');
+      assert.equal((await call('POST', `/api/lists/${dup.id}/unlock`, { password: 'chefe999' })).json.role, 'admin');
+
+      // trocar a senha de admin: token antigo de admin para de valer, o novo vem na resposta
+      assert.equal((await call('PATCH', `/api/lists/${id}`, { ...sample, admin: { enabled: true, password: 'areia123' } }, adm.token)).status, 400);
+      r = await call('PATCH', `/api/lists/${id}`, { ...sample, admin: { enabled: true, password: 'novaSenha' } }, adm.token);
+      assert.equal(r.status, 200, r.text);
+      assert.ok(r.json.token.startsWith('a.'));
+      assert.equal((await call('GET', `/api/lists/${id}`, null, adm.token)).status, 401);
+      assert.equal((await call('GET', `/api/lists/${id}`, null, r.json.token)).json.access.role, 'admin');
+      assert.equal((await call('GET', `/api/lists/${id}`, null, mem.token)).json.access.role, 'member', 'participante não é afetado');
+
+      // manter (enabled sem senha) não muda nada
+      r = await call('PATCH', `/api/lists/${id}`, { ...sample, admin: { enabled: true } }, r.json.token);
+      assert.equal(r.status, 200);
+      assert.equal(r.json.token, undefined);
+      const admToken = (await call('POST', `/api/lists/${id}/unlock`, { password: 'novaSenha' })).json.token;
+
+      // desligar a senha de admin: todos com a senha da lista voltam a poder tudo
+      r = await call('PATCH', `/api/lists/${id}`, { ...sample, admin: { enabled: false } }, admToken);
+      assert.equal(r.status, 200);
+      assert.ok(!r.json.token.startsWith('a.'));
+      assert.deepEqual((await call('GET', `/api/lists/${id}`, null, mem.token)).json.access, { role: 'admin', canEdit: true, hasAdmin: false });
+      assert.equal((await call('POST', `/api/lists/${id}/unlock`, { password: 'novaSenha' })).status, 403);
+
+      // lista sem admin: quem tem a senha pode ligar a senha de admin
+      r = await call('PATCH', `/api/lists/${id}`, { ...sample, admin: { enabled: true } }, mem.token);
+      assert.equal(r.status, 400); // precisa informar a senha
+      r = await call('PATCH', `/api/lists/${id}`, { ...sample, admin: { enabled: true, password: 'chefe999' } }, mem.token);
+      assert.equal(r.status, 200);
+      assert.ok(r.json.token.startsWith('a.'));
+      assert.equal((await call('GET', `/api/lists/${id}`, null, mem.token)).json.access.canEdit, false);
+    });
+
     test('limite de tentativas de senha (persistido no banco)', async () => {
       const { id } = (await call('POST', '/api/lists', sample)).json;
       let last;
@@ -198,3 +273,28 @@ for (const mode of modes) {
     }
   });
 }
+
+test('migração: banco criado na versão anterior ganha as colunas de admin', async () => {
+  const { DatabaseSync } = require('node:sqlite');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'volei-mig-'));
+  const old = new DatabaseSync(path.join(dir, 'volei.db'));
+  old.exec(`CREATE TABLE games (id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', location TEXT NOT NULL,
+    date TEXT NOT NULL, time TEXT NOT NULL, total_cents INTEGER, max_players INTEGER, notes TEXT NOT NULL DEFAULT '',
+    pass_salt TEXT NOT NULL, pass_hash TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`);
+  old.close();
+  const { handler, db } = createApp({ DATA_DIR: dir });
+  const srv = http.createServer(handler);
+  const base = await listen(srv);
+  try {
+    const res = await fetch(`${base}/api/lists`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...sample, adminPassword: 'chefe999' }),
+    });
+    assert.equal(res.status, 201);
+    const cols = (await db.all("SELECT name FROM pragma_table_info('games')")).map((r) => r.name);
+    assert.ok(cols.includes('admin_salt') && cols.includes('admin_hash'));
+  } finally {
+    await close(srv);
+  }
+});

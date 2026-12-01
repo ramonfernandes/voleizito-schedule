@@ -220,6 +220,33 @@ function passwordInput(attrs) {
   return { input, el: h('div', { class: 'pw' }, input, toggle) };
 }
 
+// Checkbox "Senha de admin" + campo que aparece quando marcado.
+// hasAdmin: a lista já tem senha de admin (tela de edição).
+function adminSection(hasAdmin = false) {
+  const pw = passwordInput({
+    maxlength: 128, autocomplete: 'new-password',
+    placeholder: hasAdmin ? 'deixe em branco para manter a atual' : 'mín. 4 caracteres',
+  });
+  const box = h('input', { type: 'checkbox', checked: hasAdmin });
+  const body = h('div', { class: 'admin-body', hidden: !hasAdmin },
+    pw.el,
+    h('span', { class: 'hint' },
+      'Com a senha de admin, a senha da lista só permite ver e adicionar nomes. ',
+      'Excluir, marcar pago e editar ficam só para quem tem a senha de admin.'));
+  box.addEventListener('change', () => {
+    body.hidden = !box.checked;
+    if (box.checked) pw.input.focus();
+  });
+  const el = h('div', { class: 'field admin-field' },
+    h('label', { class: 'check' }, box, h('span', { class: 'label' }, 'Senha de admin')),
+    body);
+  return {
+    el,
+    enabled: () => box.checked,
+    password: () => pw.input.value,
+  };
+}
+
 // ------------------------------------------------------------ tela inicial
 
 function renderHome() {
@@ -227,6 +254,7 @@ function renderHome() {
   const pw = passwordInput({ name: 'password', required: true, minlength: 4, maxlength: 128, placeholder: 'mín. 4 caracteres' });
   const err = h('p', { class: 'error', hidden: true });
   const submit = h('button', { type: 'submit', class: 'primary block' }, 'Criar lista');
+  const admin = adminSection(false);
 
   const form = h('form', {
     class: 'card',
@@ -236,6 +264,10 @@ function renderHome() {
       submit.disabled = true;
       try {
         const body = { ...readDetails(form), password: pw.input.value };
+        if (admin.enabled()) {
+          if (!admin.password()) throw new Error('Informe a senha de admin');
+          body.adminPassword = admin.password();
+        }
         const { id, token } = await api('POST', '/api/lists', body);
         tokens.set(id, token);
         location.href = `/l/${id}`;
@@ -252,6 +284,7 @@ function renderHome() {
     h('span', { class: 'label' }, 'Senha da lista *'),
     pw.el,
     h('span', { class: 'hint' }, 'Quem tiver a senha pode ver e editar. Mande junto com o link no grupo.')),
+  admin.el,
   err,
   submit);
 
@@ -402,17 +435,30 @@ function autoGrow(el) {
   el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
 }
 
+// Sem "access" (servidor antigo) assume acesso total
+const canEdit = () => !view.state.access || view.state.access.canEdit;
+
 function renderDetails(editing) {
   const L = view.state.list;
   const el = view.els.details;
+  if (editing === 'admin-login') return renderAdminLogin();
   if (editing) {
     const err = h('p', { class: 'error', hidden: true });
+    const admin = adminSection(!!(view.state.access && view.state.access.hasAdmin));
     const form = h('form', {
       onsubmit: async (e) => {
         e.preventDefault();
         err.hidden = true;
         try {
-          const state = await api('PATCH', `/api/lists/${view.id}`, readDetails(form), view.token);
+          if (admin.enabled() && !view.state.access.hasAdmin && !admin.password()) {
+            throw new Error('Informe a senha de admin');
+          }
+          const body = { ...readDetails(form), admin: { enabled: admin.enabled(), password: admin.password() || undefined } };
+          const state = await api('PATCH', `/api/lists/${view.id}`, body, view.token);
+          if (state.token) {
+            view.token = state.token;
+            tokens.set(view.id, state.token);
+          }
           delete el.dataset.editing;
           applyState(state);
           toast('Detalhes salvos');
@@ -425,6 +471,7 @@ function renderDetails(editing) {
     },
     h('h2', null, 'Editar detalhes'),
     ...detailsFields(L),
+    admin.el,
     err,
     h('div', { class: 'row-buttons' },
       h('button', { type: 'button', class: 'ghost', onclick: () => renderDetails(false) }, 'Cancelar'),
@@ -438,10 +485,12 @@ function renderDetails(editing) {
 
   const past = L.date < todayIso();
   const mapUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(L.location)}`;
+  const access = view.state.access || {};
   el.replaceChildren(
     h('div', { class: 'title-row' },
       h('h1', null, L.title || 'Vôlei'),
-      past && h('span', { class: 'badge' }, 'Já aconteceu')),
+      past && h('span', { class: 'badge' }, 'Já aconteceu'),
+      access.hasAdmin && access.role === 'admin' && h('span', { class: 'badge admin' }, 'Admin')),
     h('ul', { class: 'facts' },
       h('li', null, h('span', { class: 'ico', 'aria-hidden': 'true' }, '📍'),
         h('a', { href: mapUrl, target: '_blank', rel: 'noopener noreferrer' }, L.location)),
@@ -449,11 +498,56 @@ function renderDetails(editing) {
       L.total != null && h('li', null, h('span', { class: 'ico', 'aria-hidden': 'true' }, '💰'), moneyLine(L)),
       L.maxPlayers != null && h('li', null, h('span', { class: 'ico', 'aria-hidden': 'true' }, '👥'), `${L.maxPlayers} vagas`)),
     L.notes && h('p', { class: 'notes' }, L.notes),
-    h('div', { class: 'row-buttons wrap' },
-      h('button', { type: 'button', class: 'ghost small', onclick: () => renderDetails(true) }, 'Editar'),
-      h('button', { type: 'button', class: 'ghost small', onclick: copyLink }, 'Copiar link'),
-      h('button', { type: 'button', class: 'ghost small', onclick: duplicateNextWeek }, 'Criar próxima semana')),
+    canEdit()
+      ? h('div', { class: 'row-buttons wrap' },
+        h('button', { type: 'button', class: 'ghost small', onclick: () => renderDetails(true) }, 'Editar'),
+        h('button', { type: 'button', class: 'ghost small', onclick: copyLink }, 'Copiar link'),
+        h('button', { type: 'button', class: 'ghost small', onclick: duplicateNextWeek }, 'Criar próxima semana'))
+      : h('div', null,
+        h('p', { class: 'member-note' }, 'Você pode ver e adicionar nomes. Excluir e marcar pago é com o admin.'),
+        h('div', { class: 'row-buttons wrap' },
+          h('button', { type: 'button', class: 'ghost small', onclick: copyLink }, 'Copiar link'),
+          h('button', { type: 'button', class: 'ghost small', onclick: () => renderDetails('admin-login') }, 'Entrar como admin'))),
   );
+}
+
+function renderAdminLogin() {
+  const el = view.els.details;
+  const pw = passwordInput({ required: true, placeholder: 'Senha de admin', autocomplete: 'current-password' });
+  const err = h('p', { class: 'error', hidden: true });
+  const btn = h('button', { type: 'submit', class: 'primary' }, 'Entrar');
+  const close = () => {
+    delete el.dataset.editing;
+    renderDetails(false);
+  };
+  el.dataset.editing = '1';
+  el.replaceChildren(h('form', {
+    onsubmit: async (e) => {
+      e.preventDefault();
+      err.hidden = true;
+      btn.disabled = true;
+      try {
+        const r = await api('POST', `/api/lists/${view.id}/unlock`, { password: pw.input.value });
+        if (r.role !== 'admin') throw new Error('Essa é a senha da lista, não a de admin');
+        view.token = r.token;
+        tokens.set(view.id, r.token);
+        delete el.dataset.editing;
+        await refresh(true);
+        toast('Modo admin ativado');
+      } catch (ex) {
+        err.textContent = ex.message;
+        err.hidden = false;
+        btn.disabled = false;
+        pw.input.select();
+      }
+    },
+  },
+  h('h2', null, 'Entrar como admin'),
+  pw.el, err,
+  h('div', { class: 'row-buttons' },
+    h('button', { type: 'button', class: 'ghost', onclick: close }, 'Cancelar'),
+    btn)));
+  pw.input.focus();
 }
 
 // "R$ 300,00 no total · R$ 37,50 por pessoa (8 confirmados)"
@@ -484,8 +578,18 @@ function renderPlayers() {
   }
   view.els.stats.replaceChildren(...parts);
 
+  const editable = canEdit();
   const row = (p, n) => {
     const li = h('li', { class: `player${p.paid ? ' paid' : ''}` });
+    if (!editable) {
+      // participante: só vê; o "pago" aparece mas não dá para mudar
+      li.append(
+        h('span', { class: 'num' }, `${n}.`),
+        h('span', { class: 'name readonly' }, p.name),
+        p.paid ? h('span', { class: 'pay readonly' }, h('span', { class: 'paycheck static', 'aria-hidden': 'true' }), h('span', { class: 'paylabel' }, 'Pago')) : '',
+      );
+      return li;
+    }
     const nameBtn = h('button', {
       type: 'button', class: 'name', title: 'Tocar para editar',
       onclick: () => editName(li, p),
