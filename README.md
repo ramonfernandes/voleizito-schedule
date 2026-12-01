@@ -11,6 +11,8 @@ App web (funciona como app no celular) para organizar as listas dos grupos de v�
 - **Exportar para o WhatsApp**: “Copiar lista” (área de transferência) ou “WhatsApp” (abre o app com o texto pronto).
 - Toda lista tem **local, data e horário** obrigatórios; título, valor total, vagas e observações (ex.: chave Pix) são opcionais.
 
+- **Times**: escolha de 2 a 8 times (Azul, Vermelho, Verde…). Cada pessoa pode ser colocada num time tocando na bolinha ao lado do nome, e quem ficar sem time é sorteado mantendo os times equilibrados (diferença de no máximo 1 pessoa). Só os confirmados entram nos times; a lista de espera fica de fora. “Copiar times” gera o texto para o WhatsApp.
+
 Extras:
 - **Vagas + lista de espera**: com limite de vagas, quem passar dele vai para a espera automaticamente.
 - **Colar a lista do WhatsApp**: cole no campo de nome um bloco como `1. João ✅ / 2. Maria`, e cada linha vira um nome (o ✅ já marca como pago).
@@ -100,6 +102,7 @@ title        TEXT                      game_id    TEXT → games.id
 location     TEXT     (endereço)       name       TEXT
 date         TEXT     AAAA-MM-DD       paid       INTEGER 0/1
 time         TEXT     HH:MM            position   INTEGER (ordem na lista)
+                                       team       INTEGER 1..team_count ou NULL
 total_cents  INTEGER  valor total      created_at INTEGER
 max_players  INTEGER  vagas
 notes        TEXT
@@ -107,6 +110,7 @@ pass_salt    TEXT  ┐ senha (scrypt,
 pass_hash    TEXT  ┘ só o hash)
 admin_salt   TEXT  ┐ senha de admin
 admin_hash   TEXT  ┘ (opcional)
+team_count   INTEGER  nº de times (NULL = desligado)
 version      INTEGER  sobe a cada mudança (triggers)
 created_at, updated_at
 ```
@@ -124,8 +128,10 @@ Todas as rotas de lista exigem o cabeçalho `X-List-Token` (exceto criar e `unlo
 | GET | `/api/lists/:id[?since=versão]` | → `{list, players}` ou `{unchanged: true}`. `list` traz `total`, `confirmed` e `perPerson` já calculado |
 | PATCH | `/api/lists/:id` | mesmos campos da criação + `admin?: {enabled, password?}`. Se a senha de admin mudar, a resposta traz `token` novo |
 | POST | `/api/lists/:id/players` | `{players: [{name, paid?}], position?}` |
-| PATCH | `/api/lists/:id/players/:pid` | `{name?, paid?}` |
+| PATCH | `/api/lists/:id/players/:pid` | `{name?, paid?, team?}` (`team`: 1..`teamCount` ou `null`) |
 | DELETE | `/api/lists/:id/players/:pid` | — |
+| PUT | `/api/lists/:id/teams` | `{count: 2..8 \| null}`. `null` desliga os times. Diminuir devolve para “sem time” quem estava nos times removidos |
+| POST | `/api/lists/:id/teams/shuffle` | `{all?}`: sorteia quem está sem time (ou todos, com `all: true`), equilibrando os times |
 | POST | `/api/lists/:id/duplicate` | `{date?}` (padrão: +7 dias) → `{id, token}` |
 
 ## Estrutura
