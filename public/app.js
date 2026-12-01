@@ -641,8 +641,21 @@ async function copyList() {
   toast((await copyText(exportText())) ? 'Lista copiada! É só colar no grupo.' : 'Não deu para copiar');
 }
 
+// Não usar wa.me: o redirecionamento dele corrompe emojis (viram �).
+// Celular: abre o app direto. Computador: api.whatsapp.com (sem o redirecionamento do wa.me).
 function sendWhatsApp() {
-  window.open(`https://wa.me/?text=${encodeURIComponent(exportText())}`, '_blank', 'noopener');
+  const text = encodeURIComponent(exportText());
+  const mobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); // iPad em modo desktop
+  if (!mobile) {
+    window.open(`https://api.whatsapp.com/send?text=${text}`, '_blank', 'noopener');
+    return;
+  }
+  const t = setTimeout(() => {
+    if (document.visibilityState === 'visible') toast('Não abriu o WhatsApp? Use “Copiar lista” e cole no grupo.');
+  }, 2000);
+  document.addEventListener('visibilitychange', () => clearTimeout(t), { once: true });
+  location.href = `whatsapp://send?text=${text}`;
 }
 
 async function copyLink() {
