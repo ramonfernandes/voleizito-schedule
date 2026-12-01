@@ -5,6 +5,7 @@ App web (funciona como app no celular) para organizar as listas dos grupos de v�
 - **Cada lista tem sua própria URL fixa** (`/l/AbC12xYz9q`). Nova lista = nova URL.
 - **Senha por lista.** Sem a senha, o servidor não devolve nada: nem local, nem nomes.
 - **Sem dono.** Quem tem a senha pode adicionar, remover, renomear e marcar pagamento.
+- **Senha de admin (opcional).** Marcando a caixa “Senha de admin”, a senha da lista passa a permitir só **ver e adicionar nomes**. Excluir, marcar/desmarcar pago, renomear, editar o jogo e criar a próxima semana ficam só para quem entra com a senha de admin. A tela de senha tem um campo só: a senha digitada decide o nível. Dá para ligar, trocar ou desligar depois em **Editar**.
 - **Pago ✅** com um toque em cada nome.
 - **Valor total dividido pelos confirmados**: R$ 300 de quadra com 8 confirmados dá R$ 37,50 por pessoa. Quem está na lista de espera não entra na conta. O valor é arredondado para cima no centavo.
 - **Exportar para o WhatsApp**: “Copiar lista” (área de transferência) ou “WhatsApp” (abre o app com o texto pronto).
@@ -104,6 +105,8 @@ max_players  INTEGER  vagas
 notes        TEXT
 pass_salt    TEXT  ┐ senha (scrypt,
 pass_hash    TEXT  ┘ só o hash)
+admin_salt   TEXT  ┐ senha de admin
+admin_hash   TEXT  ┘ (opcional)
 version      INTEGER  sobe a cada mudança (triggers)
 created_at, updated_at
 ```
@@ -112,14 +115,14 @@ O valor por pessoa não é guardado: é `total / confirmados`, calculado a cada 
 
 ## API
 
-Todas as rotas de lista exigem o cabeçalho `X-List-Token` (exceto criar e `unlock`).
+Todas as rotas de lista exigem o cabeçalho `X-List-Token` (exceto criar e `unlock`). Com senha de admin, o token de participante só pode `GET` e `POST /players` (sempre como não pago); o resto responde 403. Toda resposta de lista traz `access: {role, canEdit, hasAdmin}`.
 
 | Método | Rota | Corpo |
 |---|---|---|
-| POST | `/api/lists` | `{title?, location, date: "AAAA-MM-DD", time: "HH:MM", total?, maxPlayers?, notes?, password}` → `{id, token}` |
-| POST | `/api/lists/:id/unlock` | `{password}` → `{token}` |
+| POST | `/api/lists` | `{title?, location, date: "AAAA-MM-DD", time: "HH:MM", total?, maxPlayers?, notes?, password, adminPassword?}` → `{id, token}` |
+| POST | `/api/lists/:id/unlock` | `{password}` → `{token, role}` (`admin` ou `member`) |
 | GET | `/api/lists/:id[?since=versão]` | → `{list, players}` ou `{unchanged: true}`. `list` traz `total`, `confirmed` e `perPerson` já calculado |
-| PATCH | `/api/lists/:id` | mesmos campos da criação, sem senha |
+| PATCH | `/api/lists/:id` | mesmos campos da criação + `admin?: {enabled, password?}`. Se a senha de admin mudar, a resposta traz `token` novo |
 | POST | `/api/lists/:id/players` | `{players: [{name, paid?}], position?}` |
 | PATCH | `/api/lists/:id/players/:pid` | `{name?, paid?}` |
 | DELETE | `/api/lists/:id/players/:pid` | — |
