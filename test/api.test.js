@@ -253,6 +253,79 @@ for (const mode of modes) {
       assert.equal((await call('GET', `/api/lists/${id}`, null, mem.token)).json.access.canEdit, false);
     });
 
+    test('times: alocação manual, sorteio equilibrado e quantidade', async () => {
+      const { id, token } = (await call('POST', '/api/lists', { ...sample, maxPlayers: 9 })).json;
+      const names = ['A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7', 'A8', 'A9', 'Espera1'];
+      let r = await call('POST', `/api/lists/${id}/players`, { players: names.map((name) => ({ name })) }, token);
+      const byName = (st, n) => st.players.find((p) => p.name === n);
+      assert.equal(r.json.list.teamCount, null);
+
+      // sem times ligados não dá para sortear nem alocar
+      assert.equal((await call('POST', `/api/lists/${id}/teams/shuffle`, {}, token)).status, 400);
+      assert.equal((await call('PATCH', `/api/lists/${id}/players/${byName(r.json, 'A1').id}`, { team: 1 }, token)).status, 400);
+      assert.equal((await call('PUT', `/api/lists/${id}/teams`, { count: 1 }, token)).status, 400);
+      assert.equal((await call('PUT', `/api/lists/${id}/teams`, { count: 9 }, token)).status, 400);
+
+      r = await call('PUT', `/api/lists/${id}/teams`, { count: 3 }, token);
+      assert.equal(r.json.list.teamCount, 3);
+
+      // alocação manual: A1 e A2 no time 1, A3 no time 2
+      for (const [n, t] of [['A1', 1], ['A2', 1], ['A3', 2]]) {
+        r = await call('PATCH', `/api/lists/${id}/players/${byName(r.json, n).id}`, { team: t }, token);
+        assert.equal(r.status, 200, r.text);
+      }
+      assert.equal((await call('PATCH', `/api/lists/${id}/players/${byName(r.json, 'A4').id}`, { team: 4 }, token)).status, 400);
+
+      // sortear quem falta: mantém os manuais, equilibra 9 confirmados em 3/3/3, espera fica de fora
+      r = await call('POST', `/api/lists/${id}/teams/shuffle`, {}, token);
+      assert.equal(r.status, 200, r.text);
+      assert.equal(byName(r.json, 'A1').team, 1);
+      assert.equal(byName(r.json, 'A2').team, 1);
+      assert.equal(byName(r.json, 'A3').team, 2);
+      assert.equal(byName(r.json, 'Espera1').team, null, 'lista de espera não entra nos times');
+      const sizes = (st) => [1, 2, 3].map((t) => st.players.filter((p) => p.team === t).length);
+      assert.deepEqual(sizes(r.json), [3, 3, 3]);
+
+      // tirar alguém do time e sortear de novo só essa pessoa
+      r = await call('PATCH', `/api/lists/${id}/players/${byName(r.json, 'A9').id}`, { team: null }, token);
+      assert.equal(byName(r.json, 'A9').team, null);
+      const before = r.json.players.filter((p) => p.name !== 'A9').map((p) => [p.name, p.team]);
+      r = await call('POST', `/api/lists/${id}/teams/shuffle`, {}, token);
+      assert.deepEqual(r.json.players.filter((p) => p.name !== 'A9').map((p) => [p.name, p.team]), before);
+      assert.deepEqual(sizes(r.json), [3, 3, 3]);
+
+      // sortear todos de novo continua equilibrado
+      r = await call('POST', `/api/lists/${id}/teams/shuffle`, { all: true }, token);
+      assert.deepEqual(sizes(r.json), [3, 3, 3]);
+
+      // reduzir para 2 times: quem estava no time 3 fica sem time
+      r = await call('PUT', `/api/lists/${id}/teams`, { count: 2 }, token);
+      assert.equal(r.json.players.filter((p) => p.team === 3).length, 0);
+      assert.equal(r.json.players.filter((p) => p.team === null).length, 4); // 3 do time 3 + espera
+      r = await call('POST', `/api/lists/${id}/teams/shuffle`, {}, token);
+      const s2 = [1, 2].map((t) => r.json.players.filter((p) => p.team === t).length).sort();
+      assert.deepEqual(s2, [4, 5]);
+
+      // duplicar mantém a quantidade de times, mas sem jogadores
+      const dup = (await call('POST', `/api/lists/${id}/duplicate`, {}, token)).json;
+      assert.equal((await call('GET', `/api/lists/${dup.id}`, null, dup.token)).json.list.teamCount, 2);
+
+      // desligar os times limpa tudo
+      r = await call('PUT', `/api/lists/${id}/teams`, { count: null }, token);
+      assert.equal(r.json.list.teamCount, null);
+      assert.ok(r.json.players.every((p) => p.team === null));
+
+      // com senha de admin, participante vê os times mas não mexe
+      const adm = (await call('POST', '/api/lists', { ...sample, adminPassword: 'chefe999' })).json;
+      await call('PUT', `/api/lists/${adm.id}/teams`, { count: 2 }, adm.token);
+      const mem = (await call('POST', `/api/lists/${adm.id}/unlock`, { password: 'areia123' })).json.token;
+      r = await call('POST', `/api/lists/${adm.id}/players`, { players: [{ name: 'Zé' }] }, mem);
+      assert.equal(r.json.list.teamCount, 2);
+      assert.equal((await call('PUT', `/api/lists/${adm.id}/teams`, { count: 3 }, mem)).status, 403);
+      assert.equal((await call('POST', `/api/lists/${adm.id}/teams/shuffle`, {}, mem)).status, 403);
+      assert.equal((await call('PATCH', `/api/lists/${adm.id}/players/${r.json.players[0].id}`, { team: 1 }, mem)).status, 403);
+    });
+
     test('limite de tentativas de senha (persistido no banco)', async () => {
       const { id } = (await call('POST', '/api/lists', sample)).json;
       let last;
@@ -274,7 +347,7 @@ for (const mode of modes) {
   });
 }
 
-test('migração: banco criado na versão anterior ganha as colunas de admin', async () => {
+test('migração: banco criado na primeira versão ganha as colunas novas (admin e times)', async () => {
   const { DatabaseSync } = require('node:sqlite');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'volei-mig-'));
   const old = new DatabaseSync(path.join(dir, 'volei.db'));
@@ -282,6 +355,8 @@ test('migração: banco criado na versão anterior ganha as colunas de admin', a
     date TEXT NOT NULL, time TEXT NOT NULL, total_cents INTEGER, max_players INTEGER, notes TEXT NOT NULL DEFAULT '',
     pass_salt TEXT NOT NULL, pass_hash TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1,
     created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`);
+  old.exec(`CREATE TABLE players (id INTEGER PRIMARY KEY AUTOINCREMENT, game_id TEXT NOT NULL REFERENCES games(id),
+    name TEXT NOT NULL, paid INTEGER NOT NULL DEFAULT 0, position INTEGER NOT NULL, created_at INTEGER NOT NULL)`);
   old.close();
   const { handler, db } = createApp({ DATA_DIR: dir });
   const srv = http.createServer(handler);
@@ -293,7 +368,9 @@ test('migração: banco criado na versão anterior ganha as colunas de admin', a
     });
     assert.equal(res.status, 201);
     const cols = (await db.all("SELECT name FROM pragma_table_info('games')")).map((r) => r.name);
-    assert.ok(cols.includes('admin_salt') && cols.includes('admin_hash'));
+    assert.ok(cols.includes('admin_salt') && cols.includes('admin_hash') && cols.includes('team_count'));
+    const pcols = (await db.all("SELECT name FROM pragma_table_info('players')")).map((r) => r.name);
+    assert.ok(pcols.includes('team'));
   } finally {
     await close(srv);
   }

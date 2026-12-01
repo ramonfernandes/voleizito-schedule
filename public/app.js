@@ -384,7 +384,10 @@ function applyState(state, first) {
   document.title = `${state.list.title || 'Vôlei'} · ${fmtDateShort(state.list.date)}`;
   if (first || !view.els.root) buildListView();
   renderDetails();
-  if (!view.editingName) renderPlayers();
+  if (!uiBusy()) {
+    renderPlayers();
+    renderTeams();
+  }
   startPolling();
 }
 
@@ -392,6 +395,7 @@ function buildListView() {
   const details = h('section', { class: 'card details' });
   const stats = h('p', { class: 'stats' });
   const players = h('div', { class: 'players-wrap' });
+  const teams = h('section', { class: 'card teams', hidden: true });
 
   const addInput = h('textarea', {
     rows: 1, maxlength: 4000, enterkeyhint: 'done', autocomplete: 'off',
@@ -425,8 +429,9 @@ function buildListView() {
   const root = h('div', { class: 'listview' },
     details,
     h('section', { class: 'card' }, stats, addForm, players),
+    teams,
     bar);
-  view.els = { root, details, stats, players, addInput };
+  view.els = { root, details, stats, players, addInput, teams };
   $app.replaceChildren(root);
 }
 
@@ -579,13 +584,16 @@ function renderPlayers() {
   view.els.stats.replaceChildren(...parts);
 
   const editable = canEdit();
-  const row = (p, n) => {
+  const teamsOn = !!list.teamCount;
+  const row = (p, n, inWait) => {
     const li = h('li', { class: `player${p.paid ? ' paid' : ''}` });
+    const showTeam = teamsOn && !inWait;
     if (!editable) {
       // participante: só vê; o "pago" aparece mas não dá para mudar
       li.append(
         h('span', { class: 'num' }, `${n}.`),
         h('span', { class: 'name readonly' }, p.name),
+        showTeam && p.team ? teamDot(p.team) : '',
         p.paid ? h('span', { class: 'pay readonly' }, h('span', { class: 'paycheck static', 'aria-hidden': 'true' }), h('span', { class: 'paylabel' }, 'Pago')) : '',
       );
       return li;
@@ -601,6 +609,7 @@ function renderPlayers() {
     li.append(
       h('span', { class: 'num' }, `${n}.`),
       nameBtn,
+      showTeam ? teamSelect(p, list.teamCount) : '',
       h('label', { class: 'pay', title: 'Pago' }, check, h('span', { class: 'paylabel' }, p.paid ? 'Pago' : 'Pagar')),
       h('button', { type: 'button', class: 'ghost icon del', 'aria-label': `Remover ${p.name}`, onclick: () => removePlayer(p) }, '×'),
     );
@@ -611,13 +620,175 @@ function renderPlayers() {
   if (!players.length) {
     blocks.push(h('p', { class: 'muted center empty' }, 'Ninguém na lista ainda. Adicione o primeiro nome acima.'));
   } else {
-    blocks.push(h('ol', { class: 'players' }, main.map((p, i) => row(p, i + 1))));
+    blocks.push(h('ol', { class: 'players' }, main.map((p, i) => row(p, i + 1, false))));
     if (wait.length) {
       blocks.push(h('h3', { class: 'wait-title' }, 'Lista de espera'));
-      blocks.push(h('ol', { class: 'players' }, wait.map((p, i) => row(p, i + 1))));
+      blocks.push(h('ol', { class: 'players' }, wait.map((p, i) => row(p, i + 1, true))));
     }
   }
   view.els.players.replaceChildren(...blocks);
+}
+
+// ------------------------------------------------------------ times
+
+const TEAMS = [
+  { name: 'Azul', emoji: '🔵' },
+  { name: 'Vermelho', emoji: '🔴' },
+  { name: 'Verde', emoji: '🟢' },
+  { name: 'Amarelo', emoji: '🟡' },
+  { name: 'Roxo', emoji: '🟣' },
+  { name: 'Laranja', emoji: '🟠' },
+  { name: 'Preto', emoji: '⚫' },
+  { name: 'Branco', emoji: '⚪' },
+];
+const teamName = (t) => TEAMS[t - 1].name;
+
+// Não redesenhar a lista enquanto alguém edita um nome ou está com o seletor de time aberto
+function uiBusy() {
+  const a = document.activeElement;
+  return view.editingName || !!(a && a.classList && a.classList.contains('team-select'));
+}
+
+function teamDot(team) {
+  return h('span', { class: `team-dot t${team}`, title: `Time ${teamName(team)}`, 'aria-label': `Time ${teamName(team)}` });
+}
+
+// Bolinha colorida ao lado do nome; tocar abre a escolha do time
+function teamSelect(p, count) {
+  const sel = h('select', {
+    class: `team-select t${p.team || 0}`,
+    'aria-label': `Time de ${p.name}`,
+    title: p.team ? `Time ${teamName(p.team)}` : 'Sem time',
+  },
+  h('option', { value: '' }, 'Sem time'),
+  ...Array.from({ length: count }, (_, i) => h('option', { value: String(i + 1) }, `${TEAMS[i].emoji} ${TEAMS[i].name}`)));
+  sel.value = p.team ? String(p.team) : '';
+  sel.addEventListener('change', async () => {
+    sel.blur();
+    const team = sel.value ? Number(sel.value) : null;
+    p.team = team; // otimista
+    renderPlayers();
+    renderTeams();
+    await mutate('PATCH', `/players/${p.id}`, { team });
+  });
+  return sel;
+}
+
+function countSelect(value, onChange) {
+  const sel = h('select', { class: 'count-select', 'aria-label': 'Quantidade de times' },
+    ...Array.from({ length: TEAMS.length - 1 }, (_, i) => h('option', { value: String(i + 2) }, `${i + 2} times`)));
+  sel.value = String(value);
+  sel.addEventListener('change', () => {
+    sel.blur();
+    onChange(Number(sel.value));
+  });
+  return sel;
+}
+
+function renderTeams() {
+  const el = view.els.teams;
+  const { list } = view.state;
+  const { main, wait } = split();
+  const editable = canEdit();
+
+  if (!list.teamCount) {
+    // times desligados: só o admin vê o card, para ligar
+    el.hidden = !editable || !main.length;
+    if (el.hidden) return;
+    const count = countSelect(2, () => {});
+    el.replaceChildren(
+      h('h2', null, 'Times'),
+      h('p', { class: 'muted' }, 'Divida os confirmados em times. Você escolhe quem vai em cada um, e quem sobrar é sorteado.'),
+      h('div', { class: 'teams-start' },
+        count,
+        h('button', { type: 'button', class: 'primary', onclick: () => mutate('PUT', '/teams', { count: Number(count.value) }) }, 'Montar times')),
+    );
+    return;
+  }
+
+  el.hidden = false;
+  const n = list.teamCount;
+  const groups = Array.from({ length: n }, () => []);
+  const free = [];
+  for (const p of main) {
+    if (p.team >= 1 && p.team <= n) groups[p.team - 1].push(p);
+    else free.push(p);
+  }
+
+  const box = (title, members, cls) => h('div', { class: `team-box ${cls}` },
+    h('div', { class: 'team-head' }, title, h('span', { class: 'team-count' }, String(members.length))),
+    members.length
+      ? h('ul', null, members.map((p) => h('li', null, p.name)))
+      : h('p', { class: 'muted team-empty' }, 'ninguém'));
+
+  const header = h('div', { class: 'teams-header' },
+    h('h2', null, 'Times'),
+    editable && countSelect(n, (c) => mutate('PUT', '/teams', { count: c })));
+
+  const actions = [];
+  if (editable) {
+    actions.push(h('button', {
+      type: 'button', class: 'primary', disabled: !free.length,
+      onclick: () => mutate('POST', '/teams/shuffle', {}),
+    }, free.length ? `Sortear quem está sem time (${free.length})` : 'Todos já estão em um time'));
+    actions.push(confirmButton('Sortear todos de novo', 'Toque de novo para sortear todos', () => mutate('POST', '/teams/shuffle', { all: true })));
+  }
+  actions.push(h('button', { type: 'button', class: 'ghost', onclick: copyTeams }, 'Copiar times'));
+  if (editable) {
+    actions.push(confirmButton('Desfazer times', 'Toque de novo para desfazer', () => mutate('PUT', '/teams', { count: null }), 'ghost small'));
+  }
+
+  el.replaceChildren(
+    header,
+    h('div', { class: 'team-grid' },
+      groups.map((members, i) => box(h('span', null, teamDot(i + 1), teamName(i + 1)), members, `t${i + 1}`)),
+      free.length ? box(h('span', null, 'Sem time'), free, 'free') : ''),
+    editable ? h('p', { class: 'hint' }, 'Para escolher o time de alguém, toque na bolinha ao lado do nome na lista.') : '',
+    wait.length ? h('p', { class: 'hint' }, 'A lista de espera não entra nos times.') : '',
+    h('div', { class: 'team-actions' }, actions),
+  );
+}
+
+// Botão que pede um segundo toque para ações que não têm desfazer
+function confirmButton(label, confirmLabel, run, cls = 'ghost') {
+  let armed = false;
+  let timer;
+  const btn = h('button', {
+    type: 'button', class: cls,
+    onclick: () => {
+      if (!armed) {
+        armed = true;
+        btn.textContent = confirmLabel;
+        btn.classList.add('armed');
+        timer = setTimeout(() => { armed = false; btn.textContent = label; btn.classList.remove('armed'); }, 3000);
+        return;
+      }
+      clearTimeout(timer);
+      run();
+    },
+  }, label);
+  return btn;
+}
+
+function teamsText() {
+  const { list } = view.state;
+  const { main } = split();
+  const lines = [`🏐 *Times · ${list.title || 'Vôlei'}*`, `📅 ${fmtDateLong(list.date)} · ⏰ ${list.time}`];
+  for (let t = 1; t <= list.teamCount; t++) {
+    const members = main.filter((p) => p.team === t);
+    lines.push('', `${TEAMS[t - 1].emoji} *${TEAMS[t - 1].name}* (${members.length})`);
+    members.forEach((p) => lines.push(p.name));
+  }
+  const free = main.filter((p) => !(p.team >= 1 && p.team <= list.teamCount));
+  if (free.length) {
+    lines.push('', `➖ *Sem time* (${free.length})`);
+    free.forEach((p) => lines.push(p.name));
+  }
+  return lines.join('\n');
+}
+
+async function copyTeams() {
+  toast((await copyText(teamsText())) ? 'Times copiados! É só colar no grupo.' : 'Não deu para copiar');
 }
 
 function editName(li, p) {

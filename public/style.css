@@ -328,3 +328,78 @@ button:disabled { opacity: .6; cursor: default; }
 .pay.readonly { cursor: default; }
 .paycheck.static { display: grid; background: var(--paid); border-color: var(--paid); }
 .paycheck.static::after { opacity: 1; }
+
+/* ---------- times */
+
+.t1 { --team: #2f6fde; } .t2 { --team: #e0453a; } .t3 { --team: #22a35a; } .t4 { --team: #e8b10e; }
+.t5 { --team: #8a4fd6; } .t6 { --team: #f07c1b; } .t7 { --team: #2b2b2b; } .t8 { --team: #f2f2f2; }
+
+.team-dot {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--team);
+  border: 1px solid rgba(0, 0, 0, .15);
+  flex: none;
+  margin-right: 6px;
+  vertical-align: -2px;
+}
+.player > .team-dot { margin: 0 6px; width: 18px; height: 18px; }
+
+/* seletor de time: uma bolinha colorida; o texto fica escondido, a lista de opções é a nativa */
+.team-select {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  min-height: 0;
+  padding: 0;
+  margin: 0 2px;
+  border-radius: 50%;
+  border: 2px dashed var(--line);
+  background: transparent;
+  color: transparent;
+  font-size: 16px;
+  cursor: pointer;
+}
+.team-select:not(.t0) { background: var(--team); border: 2px solid var(--card); box-shadow: 0 0 0 1px rgba(0, 0, 0, .2); }
+.team-select:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.team-select option { color: var(--text); background: var(--card); }
+
+.teams-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+.teams-header h2 { margin: 0; }
+.count-select, .teams-start select {
+  font: inherit;
+  font-size: 15px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 10px;
+  min-height: 40px;
+}
+.teams-start { display: flex; gap: 8px; }
+.teams-start .primary { flex: 1; }
+
+.team-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
+.team-box {
+  border: 1px solid var(--line);
+  border-top: 4px solid var(--team, var(--line));
+  border-radius: 10px;
+  padding: 8px 10px;
+  min-width: 0;
+}
+.team-box.free { border-top-style: dashed; border-top-color: var(--muted); }
+.team-head { display: flex; justify-content: space-between; align-items: center; font-weight: 700; margin-bottom: 4px; }
+.team-count { font-size: 13px; color: var(--muted); font-weight: 600; }
+.team-box ul { list-style: none; margin: 0; padding: 0; font-size: 15px; }
+.team-box li { padding: 2px 0; overflow-wrap: anywhere; }
+.team-empty { margin: 0; font-size: 14px; }
+.team-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.team-actions .primary { flex: 1 1 100%; }
+.team-actions .ghost { flex: 1 1 40%; }
+.team-actions .ghost.small { flex: 1 1 100%; color: var(--muted); }
+.armed { border-color: var(--danger) !important; color: var(--danger); }
+.teams .hint { display: block; margin: 4px 0 0; }
