@@ -403,3 +403,24 @@ button:disabled { opacity: .6; cursor: default; }
 .team-actions .ghost.small { flex: 1 1 100%; color: var(--muted); }
 .armed { border-color: var(--danger) !important; color: var(--danger); }
 .teams .hint { display: block; margin: 4px 0 0; }
+
+/* ---------- PWA */
+
+.offline {
+  position: sticky;
+  top: calc(49px + env(safe-area-inset-top));
+  z-index: 4;
+  background: #fff3cd;
+  color: #5c4400;
+  border-bottom: 1px solid #f0d98a;
+  padding: 8px 16px;
+  font-size: 14px;
+  text-align: center;
+}
+.install { display: flex; gap: 12px; align-items: flex-start; }
+.install img { border-radius: 10px; flex: none; }
+.install-text { flex: 1; display: grid; gap: 6px; min-width: 0; }
+.install-text .muted { font-size: 14px; }
+.install-text .primary { justify-self: start; min-height: 40px; }
+.install-steps { margin: 0; font-size: 14px; }
+.install .icon { margin: -8px -8px 0 0; }

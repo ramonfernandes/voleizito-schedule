@@ -8,7 +8,12 @@
   <title>Lista do Vôlei</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="/icon-192.png">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Vôlei">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="description" content="Listas de vôlei com senha, pagamento, times e exportação para o WhatsApp">
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" defer></script>
 </head>
@@ -16,6 +21,7 @@
   <header class="top">
     <a class="brand" href="/"><img src="/icon.svg" alt="" width="28" height="28"><span>Lista do Vôlei</span></a>
   </header>
+  <div id="offline" class="offline" role="status" hidden>Sem conexão. Mostrando a última versão salva; alterações precisam de internet.</div>
   <main id="app" aria-live="polite">
     <p class="muted center pad">Carregando…</p>
   </main>

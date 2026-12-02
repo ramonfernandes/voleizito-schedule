@@ -72,10 +72,13 @@ async function api(method, url, body, token) {
   try {
     res = await fetch(url, { method, headers, body: body ? JSON.stringify(body) : undefined });
   } catch {
+    setOffline(true);
     const e = new Error('Sem conexão. Tente de novo.');
     e.status = 0;
     throw e;
   }
+  // O service worker marca com X-Offline quando devolve a última versão salva
+  setOffline(res.headers.get('X-Offline') === '1');
   let data = null;
   try {
     data = await res.json();
@@ -87,6 +90,17 @@ async function api(method, url, body, token) {
   }
   return data;
 }
+
+// Aviso de "sem conexão"
+const $offline = document.getElementById('offline');
+function setOffline(on) {
+  if ($offline) $offline.hidden = !on;
+}
+window.addEventListener('offline', () => setOffline(true));
+window.addEventListener('online', () => {
+  setOffline(false);
+  if (view.state) refresh(true);
+});
 
 let toastTimer;
 function toast(message, action) {
@@ -307,7 +321,7 @@ function renderHome() {
       })))
     : null;
 
-  $app.replaceChildren(recentCard || '', form);
+  $app.replaceChildren(installCard(), openByLinkCard(), recentCard || '', form);
 }
 
 // ------------------------------------------------------------ tela da lista
@@ -949,6 +963,86 @@ async function duplicateNextWeek() {
 }
 
 // ------------------------------------------------------------ início
+
+// ------------------------------------------------------------ PWA: instalar e funcionar offline
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+}
+
+let installPrompt = null; // Android / Chrome / Edge: o navegador oferece instalar
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  installPrompt = e;
+  if (!view.id) renderHome();
+});
+window.addEventListener('appinstalled', () => {
+  installPrompt = null;
+  store.set('volei:install-dismissed', true);
+  if (!view.id) renderHome();
+});
+
+const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIOS = () => /iPhone|iPad|iPod/i.test(navigator.userAgent)
+  || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+// No app instalado, links do WhatsApp abrem no navegador (e no iPhone o app não vê o que o Safari salvou).
+// Este campo deixa abrir uma lista colando o link.
+function openByLinkCard() {
+  if (!isStandalone()) return '';
+  const input = h('input', { type: 'text', inputmode: 'url', autocomplete: 'off', placeholder: 'Cole o link (ou a mensagem) da lista', 'aria-label': 'Link da lista' });
+  const err = h('p', { class: 'error', hidden: true });
+  return h('form', {
+    class: 'card open-link',
+    onsubmit: (e) => {
+      e.preventDefault();
+      const match = input.value.match(/\/l\/([A-Za-z0-9]{10})\b/) || input.value.trim().match(/^([A-Za-z0-9]{10})$/);
+      if (!match) {
+        err.textContent = 'Não parece um link de lista. Ele termina com /l/ e 10 letras e números.';
+        err.hidden = false;
+        return;
+      }
+      location.href = `/l/${match[1]}`;
+    },
+  },
+  h('h2', null, 'Abrir uma lista'),
+  h('div', { class: 'add' }, input, h('button', { type: 'submit', class: 'primary' }, 'Abrir')),
+  err);
+}
+
+function installCard() {
+  if (isStandalone() || store.get('volei:install-dismissed', false)) return '';
+  let body;
+  if (installPrompt) {
+    body = h('button', {
+      type: 'button', class: 'primary',
+      onclick: async () => {
+        const p = installPrompt;
+        installPrompt = null;
+        p.prompt();
+        await p.userChoice.catch(() => null);
+        renderHome();
+      },
+    }, 'Instalar');
+  } else if (isIOS()) {
+    body = h('p', { class: 'install-steps' },
+      'No Safari, toque em ', h('strong', null, 'Compartilhar'), ' (o quadrado com a seta) e depois em ',
+      h('strong', null, 'Adicionar à Tela de Início'), '.');
+  } else {
+    return ''; // navegador sem instalação disponível agora
+  }
+  const card = h('section', { class: 'card install' },
+    h('img', { src: '/icon-192.png', alt: '', width: 44, height: 44 }),
+    h('div', { class: 'install-text' },
+      h('strong', null, 'Instale o app no celular'),
+      h('span', { class: 'muted' }, 'Abre direto da tela inicial, em tela cheia, e mostra a última lista mesmo sem internet.'),
+      body),
+    h('button', {
+      type: 'button', class: 'ghost icon', 'aria-label': 'Fechar',
+      onclick: () => { store.set('volei:install-dismissed', true); card.remove(); },
+    }, '×'));
+  return card;
+}
 
 const m = location.pathname.match(/^\/l\/([A-Za-z0-9]{10})\/?$/);
 if (m) openList(m[1]);

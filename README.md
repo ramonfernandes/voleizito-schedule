@@ -20,7 +20,20 @@ Extras:
 - **Desfazer** ao remover alguém.
 - **Atualização automática** a cada 5 s: mudanças de outras pessoas aparecem sozinhas.
 - **Minhas listas** na tela inicial (fica salvo no próprio celular).
-- Modo escuro, instalável na tela inicial (PWA).
+- Modo escuro.
+
+## App no celular (PWA)
+
+O site é um PWA: dá para instalar na tela inicial e ele abre em tela cheia, como um app.
+
+- **Android (Chrome):** a tela inicial do app mostra o botão **Instalar**. Também dá pelo menu ⋮ → *Instalar app*.
+- **iPhone (Safari):** a tela inicial mostra o passo a passo: *Compartilhar* → *Adicionar à Tela de Início*.
+- **Sem internet:** o app abre e mostra a última versão de cada lista já aberta, com um aviso amarelo. Alterações precisam de internet.
+- **No app instalado** aparece o campo *Abrir uma lista*: cole o link (ou a mensagem inteira do WhatsApp) para abrir a lista dentro do app.
+
+Limitação do iPhone: o app instalado não compartilha dados com o Safari. As listas e senhas salvas no Safari não aparecem no app; abra a lista pelo link uma vez dentro do app e ela passa a ficar salva lá também.
+
+Arquivos: `public/manifest.webmanifest` (nome, cores, ícones), `public/sw.js` (service worker, cache “rede primeiro”), ícones `icon-*.png`, `icon-maskable-*.png` (Android) e `apple-touch-icon.png` (iPhone, sem transparência).
 
 ## Rodar localmente
 
@@ -145,6 +158,7 @@ server.js           servidor local / Docker
 public/index.html   casca da página
 public/app.js       app (JS puro)
 public/style.css    estilos (mobile primeiro, modo escuro)
+public/sw.js        service worker (offline)
 test/               testes (node --test) + simulador do Turso
 Dockerfile
 ```
